@@ -1,6 +1,6 @@
 /* どんぶりとサイコロの3D表示。軌道は throw.js が計算したものを再生するだけ */
 import * as T from './three.mjs';
-import {SIZE,FPS,INNER,OUTER,TABLE,FACES,HOLD,hand,unpack} from './throw.js?v=3';
+import {SIZE,FPS,INNER,OUTER,TABLE,FACES,HOLD,hand,unpack} from './throw.js?v=4';
 const PIPS={1:[[50,50]],2:[[28,28],[72,72]],3:[[25,25],[50,50],[75,75]],4:[[27,27],[73,27],[27,73],[73,73]],5:[[26,26],[74,26],[50,50],[26,74],[74,74]],6:[[28,24],[72,24],[28,50],[72,50],[28,76],[72,76]]};
 const paint=(w,h,f)=>{const c=document.createElement('canvas');c.width=w;c.height=h;f(c.getContext('2d'));const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=4;return t};
 function face(n){return paint(256,256,g=>{g.fillStyle='#fffaf0';g.fillRect(0,0,256,256);
@@ -35,9 +35,10 @@ export function create(box,calm){
  const geo=rounded(SIZE,.13),mats=FACES.map(n=>new T.MeshStandardMaterial({map:face(n),roughness:.28,envMapIntensity:.4}));
  const dice=[0,1,2].map(()=>add(geo,mats,true));
  const HOME={p:new T.Vector3(0,22,11.2),t:new T.Vector3(0,1.5,.3)},goal={p:HOME.p.clone(),t:HOME.t.clone()},look=HOME.t.clone();cam.position.copy(HOME.p);
- const low=()=>{goal.p.set(0,18.6,16.2);goal.t.set(0,1.6,.5)},aim=on=>{if(!on){goal.p.copy(HOME.p);goal.t.copy(HOME.t);return}
+ const low=()=>{if(calm())return aim(false);goal.p.set(0,18.6,16.2);goal.t.set(0,1.6,.5)},aim=on=>{if(!on){goal.p.copy(HOME.p);goal.t.copy(HOME.t);return}
   const c=new T.Vector3();let n=0;for(const d of dice)if(d.position.y>-.1&&Math.hypot(d.position.x,d.position.z)<4.4){c.add(d.position);n++}
   if(n<3)return aim(false);c.divideScalar(3);const far=Math.max(...dice.map(d=>d.position.distanceTo(c))),D=Math.min(1,Math.max(.76,(far+1.6)/4.6));goal.t.copy(c).multiplyScalar(.8);goal.p.set(c.x*.8,22*D,c.z*.8+6.5*D)};
+ /* 「動きを減らす」設定ではカメラの移動だけ省く。サイコロの動きは遊びの中身なので省かない */
  let grip=null,play=null,raf=0,last=0,sway=0;const hp=new T.Vector3(),q=new T.Quaternion(),q2=new T.Quaternion(),ax=new T.Vector3();
  const wake=()=>{raf||=requestAnimationFrame(loop)};
  function put(F,t){const n=F.length/21,x=Math.min(n-1,t),i=Math.floor(x),j=Math.min(n-1,i+1),u=x-i;
@@ -51,8 +52,8 @@ export function create(box,calm){
   if(play){on=true;play.t0??=now;const t=(now-play.t0)/1000*FPS,n=play.F.length/21;put(play.F,t);
    const b=1-Math.min(1,t/4);if(b>0)dice.forEach((d,i)=>{d.position.lerp(play.from[i].p,b*b);q2.copy(d.quaternion);d.quaternion.slerp(play.from[i].q,b*b)});
    while(play.h.length&&play.h[0][0]<=t)play.hit(play.h.shift()[1]);
-   if(!play.zoom&&t>=n-12){play.zoom=1;aim(true)}
-   if(t>=n+6){const ok=play.ok;play=null;ok()}}
+   if(!play.zoom&&t>=n-(calm()?0:12)){play.zoom=1;aim(true)}
+   if(t>=n+(calm()?12:6)){const ok=play.ok;play=null;ok()}}
   const k=calm()?1:1-Math.exp(-dt*(play?.zoom||!play?6:4));cam.position.lerp(goal.p,k);look.lerp(goal.t,k);cam.lookAt(look);
   if(cam.position.distanceTo(goal.p)>.01||look.distanceTo(goal.t)>.005)on=true;
   gl.render(sc,cam);if(on)wake()}
@@ -62,7 +63,6 @@ export function create(box,calm){
   hold(f){play=null;grip=f;hp.copy(dice[0].position).add(dice[1].position).add(dice[2].position).divideScalar(3);low();last=performance.now();wake()},
   free(){grip=null},
   toss(a,h,hit){grip=null;low();let F;try{F=unpack(a)}catch{return Promise.resolve()}
-   if(calm()){put(F,1e9);aim(true);wake();return new Promise(r=>setTimeout(r,300))}
    return new Promise(ok=>{play={F,h:h.slice(),hit,ok,from:dice.map(d=>({p:d.position.clone(),q:d.quaternion.clone()}))};wake()})},
   rest(n,a,near){grip=null;play=null;let done=false;if(a)try{put(unpack(a),1e9);done=true}catch{}
    if(!done)n.forEach((v,i)=>{const t=i*2.094-1.57;dice[i].position.set(.9*Math.cos(t),SIZE/2,.9*Math.sin(t));dice[i].quaternion.setFromEuler(new T.Euler(0,i*.7+.4,0)).multiply(q.setFromEuler(new T.Euler(...UP[v])))});
