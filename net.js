@@ -23,7 +23,7 @@ async function open(){
  const clients=BROKERS.map(url=>mqtt.connect(url,{clientId:'cc_'+code(),clean:true,keepalive:20,reconnectPeriod:2500,connectTimeout:8000,will:{topic,payload:bye,qos:0,retain:false}}));
  const post=async o=>{const b=await seal(o);clients.forEach(c=>c.connected&&c.publish(topic,b))};
  const send=()=>{clearTimeout(timer);timer=0;return post({t:'p',peer,born,n:++n,p:mine})};
- const soon=()=>{timer||=setTimeout(send,50)};
+ const soon=()=>{timer||=setTimeout(send,12)};
  const status=()=>{const v=clients.some(c=>c.ready);if(v!==up){up=v;conns.forEach(f=>f(v))}};
  async function hear(b){let m;try{m=await unseal(new Uint8Array(b))}catch{return}
   if(!m||typeof m.peer!=='string'||m.peer===peer)return;

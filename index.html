@@ -95,13 +95,13 @@ small{font-size:14px}
 <li>親は1勝負ごとに交代します。払うのは持ち点まで。0点になったら脱落です。</li>
 <li>役や倍率は地域や仲間内で違います。ここでは親も子も最後まで振り、全員で比べるルールです。</li><li>ネット対戦では、45秒動きがないと自動で振ります。通信が切れても、同じ名前で入り直せば席に戻れます。</li></ul></div></section>
 <script src="mqtt.min.js"></script>
-<script src="net.js"></script>
+<script src="net.js?v=3"></script>
 <script>
 {
 const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),
  fmt=n=>n.toLocaleString('ja-JP'),KEY='chinchiro1',SK=KEY+CHIN.table,START=10000,BETS=[100,500,1000,3000];
 const fresh=()=>({ph:'home',names:['',''],laps:1,spill:true,dice:[1,1,1]});
-let S=fresh(),busy=false,shake=0,mute=false,grip=null,G=null,sim=null;
+let S=fresh(),busy=false,shake=0,mute=false,grip=null,G=null,sim=null,ends=null;
 const rnd=n=>{const a=new Uint32Array(1),m=2**32-2**32%n;do crypto.getRandomValues(a);while(a[0]>=m);return a[0]%n};
 const save=()=>{try{S.net?sessionStorage.setItem(SK,JSON.stringify({S,me})):localStorage.setItem(KEY,JSON.stringify(S))}catch{}};
 
@@ -150,7 +150,7 @@ let ac;function clink(v=1){if(mute)return;try{ac??=new AudioContext();ac.resume(
 const calm=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
 /* 指で投げた f=[x,y,vx,vy](どんぶりの幅が1) */
 const flick=f=>{if(!Array.isArray(f)||f.length!==4)return null;const v=f.map(Number);if(!v.every(Number.isFinite))return null;
- const c=(x,m)=>Math.max(-m,Math.min(m,x));return[c(v[0],.5),c(v[1],.5),c(v[2],8),c(v[3],8)].map(x=>Math.round(x*1000)/1000)};
+ const c=(x,m)=>Math.max(-m,Math.min(m,x));return[c(v[0],.5),c(v[1],.5),c(v[2],12),c(v[3],12)].map(x=>Math.round(x*1000)/1000)};
 /* 3Dが使えない端末では平面のサイコロで見せる */
 function throwDice(d,spill,f){if(G){S.dice=d;return f?.a?G.toss(f.a,f.h,v=>clink(v/8)):new Promise(ok=>setTimeout(()=>{G.rest(d,null,true);setTimeout(ok,500)},500))}return new Promise(ok=>{
  const base=Math.random()*6.28,T=calm()?1:1700,t0=performance.now();S.dice=d;
@@ -180,37 +180,46 @@ function newRound(){const n=S.pl.length;S.round++;
  S.pl.forEach((p,i)=>{S.bets[i]=Math.min(S.bets[i]||500,p.pts)})}
 function deal(pl){S.pl=pl.map(p=>({...p,pts:START}));S.bets={};S.round=0;S.total=S.laps*pl.length;S.dealer=rnd(pl.length);newRound()}
 const begin=()=>deal(S.names.map((n,i)=>({name:n.trim()||'プレイヤー'+(i+1)})));
-function apply(f){f=flick(f);let o=null;try{o=sim?.(f,S.spill)}catch(e){console.error(e)}
- const d=o?o.dice:[1+rnd(6),1+rnd(6),1+rnd(6)],spill=o?o.spill:S.spill&&rnd(30)===0,h=spill?{n:'ションベン',r:0,m:1}:hand(d);
- S.th={id:turn(),spill,n:h.n,a:o?.a||null,h:o?.h||[],ms:o?.ms||1200};S.dice=d;S.tries++;
- if(spill||h.n!=='目なし'||S.tries===3)S.res[S.order[S.at]]={h}}
+/* 投げの結果を作る(outcome)のは投げた人、卓に載せる(adopt)のは進行役 */
+function outcome(f){let o=null;try{o=sim?.(flick(f),S.spill)}catch(e){console.error(e)}
+ const d=o?o.dice:[1+rnd(6),1+rnd(6),1+rnd(6)],spill=o?o.spill:S.spill&&rnd(30)===0;
+ return{id:turn(),d,spill,n:spill?'ションベン':hand(d).n,a:o?.a||null,h:o?.h||[],ms:o?.ms||1200}}
+function adopt(th){const h=th.spill?{n:'ションベン',r:0,m:1}:hand(th.d);S.th={...th,n:h.n};S.dice=th.d;S.tries++;
+ if(th.spill||h.n!=='目なし'||S.tries===3)S.res[S.order[S.at]]={h}}
 function next(){S.at++;S.tries=0;
  if(S.at===S.order.length){S.log=settle(S.pl,S.dealer,S.bets,S.res);S.ph='pay'}}
 const last=()=>S.round>=S.total||alive().length<2;
 const turn=()=>[S.gid||0,S.round,S.at,S.tries].join('.');
-async function play(){busy=true;stopShake();call('');const go=$('go');if(go)go.disabled=true;
- let t;do{t=S.th;seen=t.id;await throwDice(S.dice,t.spill,t)}while(S.th&&S.th.id!==t.id&&S.ph==='roll');
- busy=false;if(S.th===t||S.th?.id===t.id)call(t.n);else rest();if(S.net){sig='';view()}else render()}
+const played=new Set;
+async function play(){busy=true;stopShake();call('');const go=$('go');if(go)go.disabled=true;$('bowl').classList.remove('grab');
+ let t;do{t=S.th;played.add(t.id);await throwDice(t.d,t.spill,t)}while(S.net&&S.th&&!played.has(S.th.id));
+ busy=false;call(t.n);if(S.net){sig='';view();if(me.nm)tick()}else render()}
 function roll(f){if(busy||S.ph!=='roll'||S.res[S.order[S.at]])return;
- if(S.net){me.roll=turn();me.fl=flick(f);me.sh=null;$('bowl').classList.remove('grab');push();$('go').disabled=true;tick();return}
- apply(f);save();play()}
+ if(S.net&&me.roll===turn())return;
+ const th=outcome(f);
+ if(S.net){me.roll=th.id;me.th=th;me.sh=null;S.th=th;S.dice=th.d;play();push();tick();return}
+ adopt(th);play();save()}
 
 /* ネット対戦: 各自が presence に「自分の状態」だけを書き、進行役(host)が卓の状態 g を配る */
 const rid=()=>rnd(2**30).toString(36)+rnd(2**30).toString(36),clean=s=>String(s).replace(/[<>&"'`]/g,'');
-let me={pid:rid(),nm:''},room=null,rstate='wait',online=false,seen='',sig='',key='',since=0,lost=0;
+let me={pid:rid(),nm:''},room=null,rstate='wait',online=false,sig='',key='',since=0,lost=0;
 const seats=()=>{const m=new Map();if(me.nm&&S.net)m.set(me.pid,me);
  if(room)for(const p of room.peers()){const q=p.presence;if(!p.sameTab&&p.kind==='viewer'&&typeof q.pid==='string'&&q.nm&&!m.has(q.pid))m.set(q.pid,q)}
  return[...m.values()].sort((a,b)=>(+a.sit||0)-(+b.sit||0)||(a.pid<b.pid?-1:1))};
 const here=()=>new Map(seats().map(q=>[q.pid,q])),mine=()=>S.pl?S.pl.findIndex(p=>p.id===me.pid):-1,hosting=()=>S.gid&&S.host===me.pid;
-function push(){if(!room)return;const {pid,nm,sit,bet,ok,roll,sh,fl}=me;
- room.presence({pid,nm:nm||null,sit:sit||null,bet:bet||null,ok:ok||null,roll:roll||null,sh:sh||null,fl:fl||null,g:hosting()?S:null}).catch(()=>{})}
+function push(){if(!room)return;const {pid,nm,sit,bet,ok,roll,sh,th}=me;
+ room.presence({pid,nm:nm||null,sit:sit||null,bet:bet||null,ok:ok||null,roll:roll||null,sh:sh||null,th:th||null,g:hosting()?S:null}).catch(()=>{})}
 const newer=(a,b)=>(a.gid-b.gid)||(a.e-b.e)||(a.v-b.v)||(a.host<b.host?-1:a.host>b.host?1:0);
 /* 受け取った状態は信用せず、文字は記号を抜き、数は数に直してから使う */
+const parseTh=x=>{const N=v=>{v=Number(v);if(!Number.isFinite(v))throw 0;return v};return{id:clean(x.id).slice(0,60),spill:!!x.spill,n:clean(x.n).slice(0,20),
+ d:[0,1,2].map(i=>{const v=N(x.d[i]);if(!P[v])throw 0;return v}),a:typeof x.a==='string'&&x.a.length<14000&&/^[A-Za-z0-9+/=]+$/.test(x.a)?x.a:null,h:(x.h||[]).slice(0,40).map(y=>[N(y[0]),N(y[1])]),ms:Math.min(6000,Math.max(0,N(x.ms||0)))}};
+/* 届いた結果は、軌道の最後の姿勢と出目が合っている時だけ使う */
+function sent(q){try{const t=parseTh(q.th);if(t.id!==turn()||(t.spill&&!S.spill))return null;if(t.a&&ends&&!t.spill&&ends(t.a).join()!==t.d.join())return null;return t}catch{return null}}
 function parse(g){const N=x=>{x=Number(x);if(!Number.isFinite(x))throw 0;return x},T=x=>clean(x).slice(0,40);
  const h=x=>({n:T(x.n),r:N(x.r),m:N(x.m)}),n=g.pl.length;if(n<2||n>6||!['bet','roll','pay','end'].includes(g.ph))throw 0;
  const o={net:true,ph:g.ph,gid:N(g.gid),e:N(g.e),v:N(g.v),host:T(g.host),laps:N(g.laps),spill:!!g.spill,round:N(g.round),total:N(g.total),dealer:N(g.dealer),at:N(g.at),tries:N(g.tries),
   dice:[0,1,2].map(i=>{const d=N(g.dice[i]);if(!P[d])throw 0;return d}),pl:g.pl.map(p=>({id:T(p.id),name:T(p.name),pts:N(p.pts)})),order:g.order.map(N),rdy:g.rdy.map(N),
-  bets:{},res:{},log:g.log.map(l=>({i:N(l.i),v:N(l.v)})),th:g.th?{id:T(g.th.id),spill:!!g.th.spill,n:T(g.th.n),a:typeof g.th.a==='string'&&g.th.a.length<14000&&/^[A-Za-z0-9+/=]+$/.test(g.th.a)?g.th.a:null,h:(g.th.h||[]).slice(0,40).map(x=>[N(x[0]),N(x[1])]),ms:Math.min(6000,Math.max(0,N(g.th.ms||0)))}:null};
+  bets:{},res:{},log:g.log.map(l=>({i:N(l.i),v:N(l.v)})),th:g.th?parseTh(g.th):null};
  for(let i=0;i<n;i++){o.bets[i]=N(g.bets[i]);if(g.res[i])o.res[i]={h:h(g.res[i].h)}}
  if([...o.order,o.dealer,...o.log.map(l=>l.i)].some(i=>!o.pl[i]))throw 0;return o}
 function commit(){S.v++;push();save()}
@@ -222,10 +231,10 @@ function listen(){if(!S.net)return;
   let o;try{o=parse(g)}catch{continue}
   if(S.left===o.gid||(S.gid&&newer(o,S)<=0))continue;
   const was=hosting(),first=S.ph==='lobby'||S.gid!==o.gid;
-  if(first)seen=o.th?o.th.id:'';
-  S=o;if(was)push();save();
+  if(first&&o.th)played.add(o.th.id);
+  S=o;if(me.th&&o.th?.id===me.th.id){me.th=null;push()}else if(was)push();save();
   if(first&&!busy)rest()}
- view()}
+ if(hosting())tick();else view()}
 /* 進行役の仕事。0.4秒ごと。進行役が消えたら席順で引き継ぐ */
 function tick(){if(!S.net||!S.gid)return;
  const now=Date.now(),H=here();
@@ -244,9 +253,9 @@ function tick(){if(!S.net||!S.gid)return;
    if(!S.rdy.includes(i)&&(q?.ok===okKey()||idle(i,60000))){S.rdy.push(i);ch=true}}
   if(S.rdy.length>=S.order.length-1){S.ph='roll';ch=true}
  }else if(S.ph==='roll'){const i=S.order[S.at];
-  const lag=(S.th?.ms||0)+500;
-  if(S.res[i]){if(el>lag+2600){next();ch=true}}
-  else if((at(i)?.roll===turn()&&(!S.tries||el>lag))||idle(i,45000)&&(!S.tries||el>lag+2000)){apply(at(i)?.roll===turn()?at(i).fl:null);ch=true}
+  const lag=(S.th?.ms||0)+350,q=at(i);
+  if(S.res[i]){if(el>lag+1500){next();ch=true}}
+  else if(q?.roll===turn()||idle(i,45000)&&(!S.tries||el>lag+2000)){adopt(q?.roll===turn()&&sent(q)||outcome());if(q===me)me.th=null;ch=true}
  }else if(S.ph==='pay'){
   S.pl.forEach((p,i)=>{if(at(i)?.ok===okKey()&&!S.rdy2?.includes(i)){(S.rdy2??=[]).push(i)}});
   if(el>1000&&S.pl.every((p,i)=>!at(i)||at(i).ok===okKey())||el>25000){if(last())S.ph='end';else newRound();delete S.rdy2;ch=true}}
@@ -255,7 +264,7 @@ const okKey=()=>[S.gid,S.round,S.ph].join('.');
 function view(){ /* ネット時の再描画。中身が変わった時だけ */
  if(!S.net){const h=$('here');if(h)h.textContent=hereText();return}
  const cur=S.ph==='roll'?here().get(S.pl[S.order[S.at]].id):null,T=cur&&turn(),my=cur&&S.pl[S.order[S.at]].id===me.pid;
- if(S.th&&S.th.id!==seen&&!busy){play();return}
+ if(S.th&&!played.has(S.th.id)&&!busy){play();return}
  if(busy)return;
  const shk=cur&&!S.res[S.order[S.at]]&&(cur.sh===T||cur.roll===T);
  if(shk&&!shake)startShake();else if(!shk&&shake&&!my){stopShake();rest()}
@@ -270,7 +279,7 @@ function enter(){const v=clean($('me').value).trim().slice(0,10);if(!v){$('me').
  me={pid:me.pid,nm:v,sit:Date.now()};try{localStorage.setItem(KEY+'n',v)}catch{}
  const {laps,spill,mute}=S;S={net:true,ph:'lobby',laps,spill,mute,dice:[1,1,1]};sig=vk='';push();if(room)listen();view()}
 function leave(){stopShake();const g=S.gid,m=S.mute;S={...fresh(),mute:m,left:g};me={pid:me.pid,nm:''};push();
- try{sessionStorage.removeItem(SK)}catch{};sig=vk=key=seen='';lost=0;call('');rest();render()}
+ try{sessionStorage.removeItem(SK)}catch{};sig=vk=key='';lost=0;call('');rest();render()}
 
 const board=()=>`<ul>${S.order.map((i,k)=>`<li class="${k===S.at?'now':''}"><div class="top"><b>${i===S.dealer?'<span class="tag">親</span>':''}${who(i)}</b><span>${S.res[i]?esc(S.res[i].h.n):i===S.dealer?'':fmt(S.bets[i])+'点賭け'}</span></div></li>`).join('')}</ul>`;
 const who=i=>nm(i)+(S.net?(S.pl[i].id===me.pid?'<small>(あなた)</small>':here().has(S.pl[i].id)?'':'<small>(切断中)</small>'):'');
@@ -297,7 +306,7 @@ const V={
  <ul>${S.order.slice(1).map(i=>{const p=S.pl[i].pts,ready=S.rdy?.includes(i);return`<li><div class="top"><b>${who(i)}</b><small>持ち点 ${fmt(p)}</small></div>${!S.net||(i===m&&!done)?betRow(i):`<small>${ready||i===m?fmt(S.bets[i])+'点で決定':'考え中…'}</small>`}</li>`}).join('')}</ul>
  ${!S.net?'<button class="go" data-a="play">この賭け点で勝負</button>':c&&!done?'<button class="go" data-a="ok">この賭け点で決定</button>':''}`},
  roll:()=>{const i=S.order[S.at],r=S.res[i],nx=S.order[S.at+1],my=!S.net||S.pl[i].id===me.pid;
- return`<h2>${S.net&&my?'あなた':nm(i)}の番</h2>${off()}<p>${r?`${esc(r.h.n)}で決まり。${S.net?nx==null?'まもなく結果です。':'次は'+nm(nx)+'。':''}`:S.tries?`目なし。あと${3-S.tries}回振れます。`:`${i===S.dealer?'親':'子'}です。3回まで振れます。`}${!r&&my?'<br><b id="tip">サイコロを指でつかんで、はじくように投げてください。</b>':''}</p>
+ return`<h2>${S.net&&my?'あなた':nm(i)}の番</h2>${off()}<p>${r?`${esc(r.h.n)}で決まり。${S.net?nx==null?'まもなく結果です。':'次は'+nm(nx)+'。':''}`:S.tries?`目なし。あと${3-S.tries}回振れます。`:`${i===S.dealer?'親':'子'}です。3回まで振れます。`}${!r&&my?'<br><b id="tip">サイコロをつかんで、投げたい向きへ放してください。</b>':''}</p>
  ${r?S.net?'':`<button class="go" id="go" data-a="next">${nx==null?'結果を見る':nm(nx)+'に渡す'}</button>`:my?`<button class="go" id="go" data-roll ${me.roll===turn()&&S.net?'disabled':''}>ボタンで投げる(長押しで振る)</button>`:''}${board()}`},
  pay:()=>{const dv=-S.log.reduce((s,l)=>s+l.v,0),w=S.net&&(mine()<0||me.ok===okKey());
  return`<h2>${S.log.length>1&&S.log.every(l=>l.v<0)?'親の総取り':S.log.length>1&&S.log.every(l=>l.v>0)?'親の総払い':'第'+S.round+'勝負の結果'}</h2>${off()}
@@ -342,7 +351,10 @@ addEventListener('pointerup',e=>{if(e.pointerId!==finger)return;
  for(const a of trail)if(end.t-a.t>=24&&end.t-a.t<=130)seg(a,end,end.t-a.t);
  const prev=trail.findLast?.(a=>end.t-a.t>=24);if(prev&&end.t-prev.t>130&&Math.hypot(end.rx-prev.rx,end.ry-prev.ry)>.12)seg(prev,end,100);
  if(busy||!go||!('roll' in go.dataset)||go.disabled){finger=null;return}
- if(Math.hypot(vx,vy)<.5||p.t-end.t>150){drop();const t=$('tip');if(t)t.textContent='もう少し勢いよく、はじくように投げてください。';return}
+ /* 放す前に止まっていても投げる。向きは直前の動き、それも無ければ奥へ */
+ if(Math.hypot(vx,vy)<1.2||p.t-end.t>150){const a=trail.find(a=>end.t-a.t<700)||trail[0];let x=p.rx-a.rx,y=p.ry-a.ry,l=Math.hypot(x,y);
+  if(l<.04){if(p.t-trail[0].t<200){drop();return}x=0;y=-1;l=1}
+  const v=Math.max(2,Math.min(4,Math.hypot(vx,vy)));vx=x/l*v;vy=y/l*v}
  finger=null;roll([p.x,p.y,vx,vy])});
 addEventListener('pointercancel',e=>{if(e.pointerId===finger)drop()});
 addEventListener('pointerup',()=>{if(held){held=false;roll()}});
@@ -355,11 +367,11 @@ $('crest').innerHTML=[0,72,144,216,288].map(a=>`<path transform="rotate(${a})" d
 $('hands').innerHTML=[[[1,1,1],'ピンゾロ','最強の役','5倍'],[[6,6,6],'アラシ','2〜6のゾロ目。数が大きいほど強い','3倍'],[[4,5,6],'シゴロ','4・5・6','2倍'],[[3,3,5],'5の目','2つそろい。残りの数で勝負','1倍'],[[2,4,6],'目なし','3回振ってもそろわない','1倍払い'],[[1,2,3],'ヒフミ','最弱。負けると倍払い','2倍払い']]
  .map(([d,n,t,m])=>`<div><span class="mini" aria-hidden="true">${d.map(x=>face(x)).join('')}</span><span><strong>${n}</strong><small>${t}</small></span><span class="num">${m}</span></div>`).join('');
 /* 3D一式は後から読み込む。読めなければ平面表示と乱数のまま遊べる */
-(async()=>{try{sim=(await import('./throw.js')).toss}catch(e){console.error(e)}
- try{const g=(await import('./dice3d.js')).create($('bowl'),calm);while(busy||shake)await new Promise(r=>setTimeout(r,200));G=g;window.CHIN.G=g;$('bowl').classList.add('d3');rest()}catch(e){console.error(e);$('gl')?.remove()}})();
+(async()=>{try{const m=await import('./throw.js?v=3');ends=m.ends;for(let i=0;i<3;i++)m.toss(null,false);sim=m.toss}catch(e){console.error(e)}
+ try{const g=(await import('./dice3d.js?v=3')).create($('bowl'),calm);while(busy||shake)await new Promise(r=>setTimeout(r,200));G=g;window.CHIN.G=g;$('bowl').classList.add('d3');rest()}catch(e){console.error(e);$('gl')?.remove()}})();
 const boot=d=>{let s=d?.S,n=null;try{mute=!!localStorage.getItem(KEY+'m');n=JSON.parse(sessionStorage.getItem(SK));s??=JSON.parse(localStorage.getItem(KEY))}catch{}
  if(d?.me)n={S:d.S,me:d.me};
- if(n?.me?.nm&&n.S){me=n.me;me.sh=null;if(n.S.gid)try{S=parse(n.S);seen=S.th?.id||''}catch{}if(!S.net)S={net:true,ph:'lobby',laps:n.S.laps||1,spill:!!n.S.spill,dice:[1,1,1]}}
+ if(n?.me?.nm&&n.S){me=n.me;me.sh=null;if(n.S.gid)try{S=parse(n.S);if(S.th)played.add(S.th.id)}catch{}if(!S.net)S={net:true,ph:'lobby',laps:n.S.laps||1,spill:!!n.S.spill,dice:[1,1,1]}}
  else if(s&&!s.net&&V[s.ph]&&s.names)S={...fresh(),...s};
  render();rest();connect()};
 async function connect(){try{room=await window.claude?.use?.('room')??null}catch{}

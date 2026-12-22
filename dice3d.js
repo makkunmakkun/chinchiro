@@ -1,6 +1,6 @@
 /* どんぶりとサイコロの3D表示。軌道は throw.js が計算したものを再生するだけ */
 import * as T from './three.mjs';
-import {SIZE,FPS,INNER,OUTER,TABLE,FACES,hand,unpack} from './throw.js';
+import {SIZE,FPS,INNER,OUTER,TABLE,FACES,HOLD,hand,unpack} from './throw.js?v=3';
 const PIPS={1:[[50,50]],2:[[28,28],[72,72]],3:[[25,25],[50,50],[75,75]],4:[[27,27],[73,27],[27,73],[73,73]],5:[[26,26],[74,26],[50,50],[26,74],[74,74]],6:[[28,24],[72,24],[28,50],[72,50],[28,76],[72,76]]};
 const paint=(w,h,f)=>{const c=document.createElement('canvas');c.width=w;c.height=h;f(c.getContext('2d'));const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=4;return t};
 function face(n){return paint(256,256,g=>{g.fillStyle='#fffaf0';g.fillRect(0,0,256,256);
@@ -35,7 +35,7 @@ export function create(box,calm){
  const geo=rounded(SIZE,.13),mats=FACES.map(n=>new T.MeshStandardMaterial({map:face(n),roughness:.28,envMapIntensity:.4}));
  const dice=[0,1,2].map(()=>add(geo,mats,true));
  const HOME={p:new T.Vector3(0,22,11.2),t:new T.Vector3(0,1.5,.3)},goal={p:HOME.p.clone(),t:HOME.t.clone()},look=HOME.t.clone();cam.position.copy(HOME.p);
- const aim=on=>{if(!on){goal.p.copy(HOME.p);goal.t.copy(HOME.t);return}
+ const low=()=>{goal.p.set(0,18.6,16.2);goal.t.set(0,1.6,.5)},aim=on=>{if(!on){goal.p.copy(HOME.p);goal.t.copy(HOME.t);return}
   const c=new T.Vector3();let n=0;for(const d of dice)if(d.position.y>-.1&&Math.hypot(d.position.x,d.position.z)<4.4){c.add(d.position);n++}
   if(n<3)return aim(false);c.divideScalar(3);const far=Math.max(...dice.map(d=>d.position.distanceTo(c))),D=Math.min(1,Math.max(.76,(far+1.6)/4.6));goal.t.copy(c).multiplyScalar(.8);goal.p.set(c.x*.8,22*D,c.z*.8+6.5*D)};
  let grip=null,play=null,raf=0,last=0,sway=0;const hp=new T.Vector3(),q=new T.Quaternion(),q2=new T.Quaternion(),ax=new T.Vector3();
@@ -44,24 +44,24 @@ export function create(box,calm){
   dice.forEach((d,k)=>{const a=i*21+k*7,b=j*21+k*7;d.position.set(...[0,1,2].map(m=>(F[a+m]+(F[b+m]-F[a+m])*u)/1000));
    d.quaternion.set(F[a+3],F[a+4],F[a+5],F[a+6]).normalize().slerp(q.set(F[b+3],F[b+4],F[b+5],F[b+6]).normalize(),u)})}
  function loop(now){raf=0;const dt=Math.min(.05,(now-last)/1000||.016);last=now;let on=false;
-  if(grip){on=true;sway+=dt;const g=grip()||{x:0,y:0},[x,y,z]=hand(g.x,g.y),ox=hp.x,oz=hp.z;hp.lerp(ax.set(x,y,z),1-Math.exp(-dt*20));
+  if(grip){on=true;sway+=dt;const g=grip()||HOLD,[x,y,z]=hand(g.x,g.y),ox=hp.x,oz=hp.z;hp.lerp(ax.set(x,y,z),1-Math.exp(-dt*20));
    const mx=(hp.x-ox)/dt,mz=(hp.z-oz)/dt;
    dice.forEach((d,i)=>{const a=i*2.094+sway*2.2,w=sway*19+i*2;d.position.lerp(ax.set(hp.x+.85*Math.cos(a)+Math.sin(w)*.13,hp.y+i*.28+Math.sin(w*1.3)*.2,hp.z+.85*Math.sin(a)+Math.cos(w*.9)*.13),1-Math.exp(-dt*24));
     ax.set(mz*.5+6+i*2,4-i*3,-mx*.5+5-i);const l=ax.length();d.quaternion.premultiply(q.setFromAxisAngle(ax.divideScalar(l),l*dt))})}
   if(play){on=true;play.t0??=now;const t=(now-play.t0)/1000*FPS,n=play.F.length/21;put(play.F,t);
-   const b=1-Math.min(1,t/5);if(b>0)dice.forEach((d,i)=>{d.position.lerp(play.from[i].p,b*b);q2.copy(d.quaternion);d.quaternion.slerp(play.from[i].q,b*b)});
+   const b=1-Math.min(1,t/4);if(b>0)dice.forEach((d,i)=>{d.position.lerp(play.from[i].p,b*b);q2.copy(d.quaternion);d.quaternion.slerp(play.from[i].q,b*b)});
    while(play.h.length&&play.h[0][0]<=t)play.hit(play.h.shift()[1]);
-   if(!play.zoom&&t>=n-8){play.zoom=1;aim(true)}
-   if(t>=n+16){const ok=play.ok;play=null;ok()}}
+   if(!play.zoom&&t>=n-12){play.zoom=1;aim(true)}
+   if(t>=n+6){const ok=play.ok;play=null;ok()}}
   const k=calm()?1:1-Math.exp(-dt*(play?.zoom||!play?6:4));cam.position.lerp(goal.p,k);look.lerp(goal.t,k);cam.lookAt(look);
   if(cam.position.distanceTo(goal.p)>.01||look.distanceTo(goal.t)>.005)on=true;
   gl.render(sc,cam);if(on)wake()}
  const size=()=>{const w=gl.domElement.clientWidth;if(w){gl.setSize(w,w,false);wake()}},ro=new ResizeObserver(size);ro.observe(gl.domElement);
  const UP={1:[0,0,0],6:[Math.PI,0,0],2:[0,0,Math.PI/2],5:[0,0,-Math.PI/2],3:[-Math.PI/2,0,0],4:[Math.PI/2,0,0]};
  return{
-  hold(f){play=null;grip=f;hp.copy(dice[0].position).add(dice[1].position).add(dice[2].position).divideScalar(3);aim(false);last=performance.now();wake()},
+  hold(f){play=null;grip=f;hp.copy(dice[0].position).add(dice[1].position).add(dice[2].position).divideScalar(3);low();last=performance.now();wake()},
   free(){grip=null},
-  toss(a,h,hit){grip=null;aim(false);let F;try{F=unpack(a)}catch{return Promise.resolve()}
+  toss(a,h,hit){grip=null;low();let F;try{F=unpack(a)}catch{return Promise.resolve()}
    if(calm()){put(F,1e9);aim(true);wake();return new Promise(r=>setTimeout(r,300))}
    return new Promise(ok=>{play={F,h:h.slice(),hit,ok,from:dice.map(d=>({p:d.position.clone(),q:d.quaternion.clone()}))};wake()})},
   rest(n,a,near){grip=null;play=null;let done=false;if(a)try{put(unpack(a),1e9);done=true}catch{}
